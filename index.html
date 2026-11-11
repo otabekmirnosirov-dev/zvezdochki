@@ -5,7 +5,7 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,minimum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Звёздочки · Shopulatov</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -20,7 +20,9 @@
   --shadow:0 10px 26px rgba(6,2,28,.38),inset 0 1px 0 rgba(255,255,255,.1);
   --bounce:cubic-bezier(.34,1.56,.64,1);
 }
-*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+html,body{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+button,.arow,img{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 html,body{margin:0;padding:0}
 html{background:#0F0A2C}
 body{background:linear-gradient(180deg,#1C1250 0%,#140C38 55%,#0F0A2C 100%) fixed;color:var(--cream);
@@ -295,6 +297,9 @@ section.enter .pod.p2{animation-delay:.12s} section.enter .pod.p1{animation-dela
 .plus{width:44px;height:44px;border-radius:14px;border:0;background:linear-gradient(180deg,#5AF0BE,var(--mint));color:#06392A;
   font-family:'Baloo 2';font-weight:800;font-size:19px;box-shadow:0 4px 0 #1B9E73;transition:.1s}
 .plus:active{transform:translateY(4px);box-shadow:none}
+.plus.pend{background:linear-gradient(180deg,#FFE27A,var(--star));box-shadow:0 4px 0 #C99A12;color:#3A2300}
+.minus.pend{background:var(--coral);color:#fff}
+.arow .v.pend{color:var(--mint)}
 .plus.x2{background:linear-gradient(180deg,#FFC08A,#FF8A3D);box-shadow:0 4px 0 #C2541A;font-size:15px;color:#3A1700}
 .minus{width:36px;height:44px;border-radius:14px;border:1px solid var(--line);
   background:rgba(255,107,139,.08);color:var(--coral);font-weight:900;font-size:18px}
@@ -571,6 +576,7 @@ function enterAnim(sec){if(!sec)return;sec.classList.remove('enter');void sec.of
 setTimeout(()=>$('#tab-me')?.classList.remove('enter'),1600);
 const LEVELS=[{p:0,n:'Новичок',e:'🌱'},{p:30,n:'Активист',e:'⭐'},
               {p:90,n:'Мастер',e:'🚀'},{p:200,n:'Легенда',e:'👑'}];
+const pend={}, pendT={}, PEND_MS=1200;   // быстрые баллы
 const STREAK_NEED = 3;          // уроков подряд для бонуса
 const STREAK_BONUS = 2;         // сколько даёт кнопка при серии
 
@@ -861,6 +867,38 @@ function closeBurst(){const b=$('#burst');b.classList.remove('on');
 $('#burst').onclick=closeBurst;
 
 /* ===== админ ===== */
+/* ===== быстрые баллы: тапы копятся и отправляются одной записью ===== */
+function paintPending(id){
+  const row=document.querySelector(`[data-v="${id}"]`)?.closest('.arow'); if(!row) return;
+  const v=row.querySelector('.v'), pl=row.querySelector('.plus'), mi=row.querySelector('.minus'), n=pend[id]||0;
+  v.textContent=balOf(id)+n; v.classList.toggle('pend',!!n);
+  pl.classList.toggle('pend',n>0); pl.textContent=n>0?'+'+n:pl.dataset.base;
+  mi.classList.toggle('pend',n<0); mi.textContent=n<0?String(n).replace('-','−'):'−';
+}
+function addPending(id,p){
+  pend[id]=(pend[id]||0)+p; if(!pend[id]) delete pend[id];
+  paintPending(id); clearTimeout(pendT[id]);
+  if(pend[id]) pendT[id]=setTimeout(()=>commitPending(id),PEND_MS);
+}
+async function commitPending(id){
+  const p=pend[id]; delete pend[id]; delete pendT[id]; if(!p){paintPending(id);return;}
+  try{ await push(ref(db,'log'),{sid:id,p,ts:Date.now()});
+       buzz('medium'); toast((p>0?'+'+p:'−'+(-p))+' ⭐ · '+nameOf(id)); }
+  catch(err){ toast('Ошибка, не сохранилось'); }
+  paintPending(id);
+}
+addEventListener('pagehide',()=>Object.keys(pendT).forEach(id=>{clearTimeout(pendT[id]);commitPending(id);}));
+document.addEventListener('visibilitychange',()=>{ if(document.hidden) Object.keys(pendT).forEach(id=>{clearTimeout(pendT[id]);commitPending(id);}); });
+
+/* ===== запрет зума (двойной тап, щипок) ===== */
+let lastTouch=0;
+document.addEventListener('touchend',e=>{const t=Date.now();
+  if(t-lastTouch<350 && e.cancelable && !e.target.closest('input,textarea,select')){ e.preventDefault(); e.target.click(); }
+  lastTouch=t;},{passive:false});
+document.addEventListener('dblclick',e=>e.preventDefault(),{passive:false});
+['gesturestart','gesturechange','gestureend'].forEach(ev=>document.addEventListener(ev,e=>e.preventDefault(),{passive:false}));
+document.addEventListener('touchmove',e=>{ if(e.touches.length>1) e.preventDefault(); },{passive:false});
+
 function renderAdmin(){
   const ids=Object.keys(S.students).sort((a,b)=>nameOf(a).localeCompare(nameOf(b),'ru'));
   $('#marklist').innerHTML=ids.length?ids.map(id=>{
@@ -869,10 +907,10 @@ function renderAdmin(){
     return `<div class="arow">
       <div class="n">${esc(nameOf(id))}
         <div class="link ${linked?'':'no'}">${linked?'вошёл':'ещё не заходил'}${st>=2?` · 🔥${st}`:''}</div></div>
-      <div class="v">${balOf(id)}</div>
+      <div class="v ${pend[id]?'pend':''}" data-v="${id}">${balOf(id)+(pend[id]||0)}</div>
       <button class="gear" data-edit="${id}">⚙</button>
-      <button class="minus" data-give="${id}" data-p="-1">−</button>
-      <button class="plus ${x2?'x2':''}" data-give="${id}" data-p="${give}">+${give}</button></div>`;}).join('')
+      <button class="minus ${pend[id]<0?'pend':''}" data-give="${id}" data-p="-1">${pend[id]<0?pend[id]:'−'}</button>
+      <button class="plus ${x2?'x2':''} ${pend[id]>0?'pend':''}" data-give="${id}" data-p="${give}" data-base="+${give}">${pend[id]>0?'+'+pend[id]:'+'+give}</button></div>`;}).join('')
     : '<div class="empty">Добавь учеников кнопкой ниже.</div>';
 
   const aw=Object.entries(S.awards).sort((a,b)=>a[1].cost-b[1].cost);
@@ -999,10 +1037,7 @@ document.addEventListener('click',async e=>{
     firstLoad=true;prevEarned=earnedOf(ME);prevTro=troOf(ME).length;render();return;}
 
   const g=e.target.closest('[data-give]');
-  if(g&&isAdmin){
-    const p=+g.dataset.p;
-    await push(ref(db,'log'),{sid:g.dataset.give,p,ts:Date.now()});
-    buzz('medium');toast(p>0?'+'+p+' ⭐':'−1');return;}
+  if(g&&isAdmin){ addPending(g.dataset.give,+g.dataset.p); buzz('light'); return;}
 
   if(e.target.closest('[data-close]')){closeModal();return;}
   if(e.target.id==='m-pick'){$('#m-file').click();return;}
