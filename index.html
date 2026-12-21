@@ -537,7 +537,7 @@ const firebaseConfig = {
   appId:             "1:347269868166:web:57061875897739b3c1bf07"
 };
 const ADMIN_EMAIL  = "otabekmirnosirov@gmail.com";
-const APP_VERSION  = "2026-10-17-b";
+const APP_VERSION  = "2026-12-21-a";
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getDatabase, ref, onValue, update, push, set, remove }
@@ -589,7 +589,7 @@ const plural=n=>{const a=Math.abs(n)%100,b=a%10;
   if(b>1&&b<5)return'звёздочки'; return'звёздочек';};
 const esc=s=>String(s||'').replace(/[<>&"]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));
 const earnedOf=id=>Math.max(0,Object.values(S.log).filter(e=>e.sid===id).reduce((s,e)=>s+(e.p||0),0));
-const spentOf =id=>Object.values(S.redeem).filter(r=>r.sid===id).reduce((s,r)=>s+(r.cost||0),0);
+const spentOf =id=>Object.values(S.redeem).filter(r=>r.sid===id&&!r.zeroed).reduce((s,r)=>s+(r.cost||0),0); // zeroed — траты до обнуления
 const balOf   =id=>Math.max(0,earnedOf(id)-spentOf(id));
 const troOf   =id=>Object.entries(S.redeem).filter(([,r])=>r.sid===id)
                     .sort((a,b)=>(b[1].ts||0)-(a[1].ts||0));
@@ -619,16 +619,43 @@ function lessonDays(){
 function streakOf(id){
   const days=lessonDays();
   const mine=new Set(Object.values(S.log).filter(e=>e.sid===id&&e.ts&&(e.p||0)>0).map(e=>dayKey(e.ts)));
+  // урок ещё идёт: пока сегодня балла нет, серию не обрываем
+  const today=dayKey(Date.now());
+  if(days[days.length-1]===today&&!mine.has(today)) days.pop();
   let n=0;
   for(let i=days.length-1;i>=0;i--){ if(mine.has(days[i])) n++; else break; }
   return n;
+}
+
+/* ===== связь и неотправленные баллы =====
+   Балл лежит в localStorage, пока сервер его не подтвердит. Ключ записи постоянный,
+   поэтому повторная отправка не удваивает балл. */
+let online=false, wasOnline=false, loaded=false, failed=false;
+let unsent={}; try{ unsent=JSON.parse(localStorage.getItem('unsent'))||{}; }catch(e){}
+const saveUnsent=()=>{ try{ localStorage.setItem('unsent',JSON.stringify(unsent)); }catch(e){} };
+function paintConn(){
+  const n=Object.keys(unsent).length, ok=online&&loaded;
+  $('#dot').className='d'+(ok?' ok':'');
+  const bad=failed||(!online&&wasOnline);
+  $('#conntxt').textContent=ok?'онлайн':(bad?'нет связи':'подключаюсь…')+(n?' · ждут отправки: '+n:'');
+}
+setTimeout(()=>{ wasOnline=true; paintConn(); },8000);   // долго не подключается — так и пишем
+async function sendLog(key){
+  try{ await set(ref(db,'log/'+key),unsent[key]); return true; }
+  catch(err){ return false; }
+  finally{ delete unsent[key]; saveUnsent(); paintConn(); }
+}
+function dropUnsent(sid){
+  clearTimeout(pendT[sid]); delete pendT[sid]; delete pend[sid];
+  for(const k of Object.keys(unsent)) if(unsent[k].sid===sid) delete unsent[k];
+  saveUnsent();
 }
 
 onValue(ref(db,'/'),snap=>{
   const v=snap.val()||{};
   S.meta=v.meta||{}; S.students=v.students||{}; S.log=v.log||{};
   S.awards=v.awards||{}; S.redeem=v.redeem||{};
-  $('#dot').className='d ok'; $('#conntxt').textContent='онлайн';
+  loaded=true; failed=false; paintConn();
 
   const want=S.meta.version;
   if(want&&want!==APP_VERSION&&localStorage.getItem('tried_v')!==want){
@@ -636,9 +663,14 @@ onValue(ref(db,'/'),snap=>{
     const u=new URL(location.href); u.searchParams.set('v',want);
     location.replace(u.toString()); return;
   }
+  // учитель сбросил вход — забываем выбранное имя на этом устройстве
+  if(ME&&S.students[ME]&&resetOf(ME)!==(localStorage.getItem('meReset')||'0')){
+    ME=null; localStorage.removeItem('me'); localStorage.removeItem('meReset');
+    prevEarned=null; firstLoad=true;
+  }
   if(!ME&&TGID){
     const f=Object.entries(S.students).find(([,s])=>String(s.tgid)===TGID);
-    if(f){ME=f[0];localStorage.setItem('me',ME);}
+    if(f){ME=f[0];rememberMe();}
   }
   if(ME&&S.students[ME]){
     const e=earnedOf(ME);
@@ -649,7 +681,11 @@ onValue(ref(db,'/'),snap=>{
     prevEarned=e; firstLoad=false;
   }
   render();
-},()=>{$('#conntxt').textContent='нет связи';});
+},()=>{loaded=false;failed=true;paintConn();});
+onValue(ref(db,'.info/connected'),snap=>{ online=snap.val()===true; if(online) wasOnline=true; paintConn(); });
+
+const resetOf=id=>String(S.students[id]?.reset||0);
+function rememberMe(){ localStorage.setItem('me',ME); localStorage.setItem('meReset',resetOf(ME)); }
 
 function render(){
   const have=!!(ME&&S.students[ME]);
@@ -830,7 +866,7 @@ function showBurst(diff,total){
   $('#bwrap').innerHTML=`
     <div class="bstar">${up?'⭐':'💫'}</div>
     <div class="bplus">${up?'+'+diff:diff}</div>
-    <div class="btxt">${up?(diff>1?'Бонус за серию!':'Новая звёздочка!'):'Балл снят'}</div>
+    <div class="btxt">${up?(diff>1?'Новые звёздочки!':'Новая звёздочка!'):'Балл снят'}</div>
     <div class="btot">Баланс: ${total} ${plural(total)}</div>`;
   if(up) confetti(b,['⭐','✨','🌟','💫']);
   notify(up?'success':'warning'); buzz('heavy');
@@ -882,9 +918,11 @@ function addPending(id,p){
 }
 async function commitPending(id){
   const p=pend[id]; delete pend[id]; delete pendT[id]; if(!p){paintPending(id);return;}
-  try{ await push(ref(db,'log'),{sid:id,p,ts:Date.now()});
-       buzz('medium'); toast((p>0?'+'+p:'−'+(-p))+' ⭐ · '+nameOf(id)); }
-  catch(err){ toast('Ошибка, не сохранилось'); }
+  const key=push(ref(db,'log')).key;
+  unsent[key]={sid:id,p,ts:Date.now()}; saveUnsent(); paintConn();
+  if(!online) toast('Нет связи · отправлю позже');
+  if(await sendLog(key)){ buzz('medium'); toast((p>0?'+'+p:'−'+(-p))+' ⭐ · '+nameOf(id)); }
+  else toast('Ошибка, не сохранилось');
   paintPending(id);
 }
 addEventListener('pagehide',()=>Object.keys(pendT).forEach(id=>{clearTimeout(pendT[id]);commitPending(id);}));
@@ -996,11 +1034,15 @@ $('#dologin').onclick=async()=>{$('#lerr').textContent='';
   try{await signInWithEmailAndPassword(auth,$('#mail').value.trim(),$('#pass').value);}
   catch{$('#lerr').textContent='Не вышло войти. Проверь почту и пароль.';}};
 $('#logout').onclick=()=>signOut(auth);
+let resent=false;
 onAuthStateChanged(auth,u=>{
   isAdmin=!!u&&u.email===ADMIN_EMAIL;
   $('#login').style.display=isAdmin?'none':'block';
   $('#panel').style.display=isAdmin?'block':'none';
-  if(isAdmin)renderAdmin();});
+  if(isAdmin){ renderAdmin();
+    if(!resent){ resent=true;      // баллы, не ушедшие до закрытия приложения
+      const old=Object.keys(unsent);
+      setTimeout(()=>old.forEach(async k=>{ if(unsent[k]&&!await sendLog(k)) toast('Ошибка, балл не сохранился'); }),1500); } }});
 
 /* сжатие фото */
 function shrink(file){
@@ -1032,7 +1074,7 @@ document.addEventListener('click',async e=>{
     $('#seg-cup').style.display=segMode==='cup'?'block':'none'; enterAnim($('#tab-aw')); return;}
 
   const me=e.target.closest('[data-me]');
-  if(me){ME=me.dataset.me;localStorage.setItem('me',ME);buzz('medium');
+  if(me){ME=me.dataset.me;rememberMe();buzz('medium');
     if(TGID)update(ref(db,`students/${ME}`),{tgid:TGID}).catch(()=>{});
     firstLoad=true;prevEarned=earnedOf(ME);prevTro=troOf(ME).length;render();return;}
 
@@ -1088,7 +1130,7 @@ document.addEventListener('click',async e=>{
           <button class="gear" data-unred="${k}" data-sid="${id}" title="Отменить выдачу" style="color:var(--coral)">↩</button></div>`).join('')}`:''}
       <label style="margin-top:14px">Имя</label><input class="inp" id="m-ren" value="${esc(st.name)}">
       <button class="btn sec" id="m-do-ren" data-id="${id}">Сохранить имя</button>
-      ${linked?`<button class="btn sec" id="m-unlink" data-id="${id}" style="margin-top:8px">Сбросить вход (выбрал не то имя)</button>`:''}
+      <button class="btn sec" id="m-unlink" data-id="${id}" style="margin-top:8px">Сбросить вход (выбрал не то имя)</button>
       <button class="btn sec" id="m-zero" data-id="${id}" style="margin-top:8px">Обнулить звёздочки</button>
       <button class="btn danger" id="m-del" data-id="${id}" style="margin-top:8px">Удалить ученика</button>
       <button class="btn sec" data-close style="margin-top:14px">Закрыть</button>`);
@@ -1114,7 +1156,7 @@ document.addEventListener('click',async e=>{
     const k=ur.dataset.unred, r=S.redeem[k]; if(!r) return;
     if(!ur.dataset.ok){ ur.dataset.ok='1'; ur.textContent='Отменить?'; ur.style.width='auto'; ur.style.padding='0 10px'; buzz('medium'); return; }
     await remove(ref(db,'redeem/'+k));
-    closeModal(); buzz('heavy'); toast(`Выдача отменена · +${r.cost||0} ⭐ вернулись`); return;}
+    closeModal(); buzz('heavy'); toast(r.zeroed?'Выдача отменена':`Выдача отменена · +${r.cost||0} ⭐ вернулись`); return;}
 
   const gf=e.target.closest('[data-gift]');
   if(gf&&isAdmin){
@@ -1127,13 +1169,22 @@ document.addEventListener('click',async e=>{
 
   if(e.target.id==='m-do-ren'){const v=$('#m-ren').value.trim();if(!v)return;
     await update(ref(db,'students/'+e.target.dataset.id),{name:v});closeModal();toast('Имя изменено');return;}
-  if(e.target.id==='m-unlink'){await remove(ref(db,'students/'+e.target.dataset.id+'/tgid'));
+  if(e.target.id==='m-unlink'){await update(ref(db,'students/'+e.target.dataset.id),{tgid:null,reset:Date.now()});
     closeModal();toast('Вход сброшен');return;}
-  if(e.target.id==='m-zero'){const id=e.target.dataset.id;
-    for(const [k,v] of Object.entries(S.log)) if(v.sid===id) await remove(ref(db,'log/'+k));
-    closeModal();toast('Звёздочки обнулены');return;}
+  if(e.target.id==='m-zero'&&isAdmin){const b=e.target,id=b.dataset.id;
+    if(!b.dataset.ok){b.dataset.ok=Date.now();b.textContent='Точно обнулить? Вернуть нельзя';buzz('medium');return;}
+    if(Date.now()-b.dataset.ok<600)return;        // случайный двойной тап — не подтверждение
+    dropUnsent(id);
+    const upd={};                                 // одной записью: всё или ничего
+    for(const [k,v] of Object.entries(S.log))    if(v.sid===id) upd['log/'+k]=null;
+    for(const [k,v] of Object.entries(S.redeem)) if(v.sid===id&&!v.zeroed) upd['redeem/'+k+'/zeroed']=true;
+    try{ if(Object.keys(upd).length) await update(ref(db),upd);
+      closeModal();toast('Звёздочки обнулены'); }
+    catch(err){ toast('Ошибка, не обнулилось'); }
+    return;}
   if(e.target.id==='m-del'){const id=e.target.dataset.id;
     if(e.target.textContent!=='Точно удалить?'){e.target.textContent='Точно удалить?';return;}
+    dropUnsent(id);
     for(const [k,v] of Object.entries(S.log))    if(v.sid===id) await remove(ref(db,'log/'+k));
     for(const [k,v] of Object.entries(S.redeem)) if(v.sid===id) await remove(ref(db,'redeem/'+k));
     await remove(ref(db,'students/'+id));closeModal();toast('Удалён');return;}
