@@ -272,7 +272,7 @@ button:focus-visible{outline:3px solid var(--violet);outline-offset:3px}
 /* ===== праздники ===== */
 .over{position:fixed;z-index:60;inset:0;display:none;overflow:hidden}
 .over.on{display:grid}
-#gain{place-items:center;background:var(--veil);backdrop-filter:blur(9px);-webkit-backdrop-filter:blur(9px)}
+#gain{z-index:61;place-items:center;background:var(--veil);backdrop-filter:blur(9px);-webkit-backdrop-filter:blur(9px)}
 #gain.on{animation:fade .2s}
 #gain.bye{opacity:0;transition:opacity .25s}
 @keyframes fade{from{opacity:0}}
@@ -397,7 +397,7 @@ nav.six button{font-size:11px}
 .bolt u{position:absolute;width:12px;height:12px;background:var(--gold);animation:bit .8s .25s ease-out both}
 @keyframes bit{from{transform:none;opacity:1}to{transform:translate(var(--sx),var(--sy)) rotate(200deg);opacity:0}}
 /* итог */
-.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin:0 0 18px}
+.tiles{display:grid;grid-template-columns:repeat(2,1fr);gap:9px;margin:0 0 18px}
 .tile{position:relative;overflow:hidden;border-radius:19px;padding:9px 3px 3px;background:var(--c);color:#fff;font-weight:600;font-size:13px;animation:pin .45s var(--spring) backwards}
 .tile:nth-child(2){animation-delay:.15s}.tile:nth-child(3){animation-delay:.3s}
 .tile div{margin-top:8px;background:var(--sheet);color:var(--ink);border-radius:16px;padding:13px 2px;font:700 17px/1 'Unbounded';white-space:nowrap}
@@ -515,7 +515,7 @@ const firebaseConfig = {
   appId:             "1:347269868166:web:57061875897739b3c1bf07"
 };
 const ADMIN_EMAIL  = "otabekmirnosirov@gmail.com";
-const APP_VERSION  = "2026-12-21-d";
+const APP_VERSION  = "2026-12-24-a";
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getDatabase, ref, onValue, update, push, set, get, remove, serverTimestamp }
@@ -956,11 +956,11 @@ function profClick(e){
 const queue=[];
 function celebrate(ev){ queue.push(ev); pump(); }
 async function pump(){
-  if(playing||quizOpen) return;
+  if(playing) return;
   playing=true;
-  try{ while(queue.length){ const ev=queue.shift(); if(!have()) continue;
+  try{ let i; while((i=quizOpen?queue.findIndex(e=>e.t==='gain'):queue.length?0:-1)>=0){ const ev=queue.splice(i,1)[0]; if(!have()) continue;
     if(ev.t==='gain') await playGain(ev); else if(ev.t==='prize') await playPrize(ev); else await playStreak(ev); } }
-  finally{ playing=false; document.querySelectorAll('.over').forEach(o=>o.className=o.className.replace(/ (on|bye|less)\b/g,'')); render(); }
+  finally{ playing=false; document.querySelectorAll('.over:not(#quiz)').forEach(o=>o.className=o.className.replace(/ (on|bye|less)\b/g,'')); render(); }
 }
 function run(from,to,ms,fn){return new Promise(done=>{
   let end=false; const t0=performance.now(), fin=()=>{ if(!end){ end=true; fn(to); done(); } };
@@ -968,6 +968,8 @@ function run(from,to,ms,fn){return new Promise(done=>{
   requestAnimationFrame(f); setTimeout(fin,ms+150); });}   // таймер — если экран свёрнут
 
 async function playGain({diff}){
+  const inQuiz=quizOpen;
+  if(inQuiz){ await W(550); while($('.bolt')) await W(100); }      // сначала «Верно!» и молния, потом звёздочка
   const to=balOf(ME), from=Math.max(0,to-diff), g=$('#gain'), n=Math.min(16,8+Math.abs(diff));
   g.className='over on'+(diff<0?' less':'');
   g.innerHTML=(diff>0?Array.from({length:n},(_,k)=>{const an=k/n*6.28+Math.random()*.4,d=230+Math.random()*110;
@@ -976,11 +978,11 @@ async function playGain({diff}){
   notify(diff>0?'success':'warning');
   await W(diff>0?750:450); buzz('medium');
   await run(from,to,diff>0?750:350,v=>g.querySelector('.pill span').textContent=Math.round(v));
-  await W(650);
+  await W(inQuiz?450:650);
   renderBar(); g.classList.add('bye'); await W(250); g.className='over';
   // кубик доливается на глазах
   const aw=awList(), i=nextAw(aw,from), a=aw[i]?.[1], v=$('#tab-me'), cu=$('.step.now');
-  if(isOn('me')&&a&&cu?.dataset.awopen===aw[i][0]){
+  if(!quizOpen&&isOn('me')&&a&&cu?.dataset.awopen===aw[i][0]){
     const top=cu.getBoundingClientRect().top;
     if(top<130||top>innerHeight-260) v.scrollTo({top:v.scrollTop+top-190,behavior:'smooth'});
     await W(300);
@@ -990,7 +992,7 @@ async function playGain({diff}){
   const hit=a&&to>=a.cost; renderMe(hit?aw[i][0]:undefined);
   if(diff>0) $('#tab-me .mas')?.classList.add('hop');
   if(hit&&isOn('me')) buzz('heavy');
-  await W(isOn('me')?550:0);
+  await W(isOn('me')&&!quizOpen?550:0);
 }
 // ждём нажатия на кнопку с data-done, возвращаем её значение
 const waitDone=el=>new Promise(r=>{ const f=e=>{ const b=e.target.closest('[data-done]'); if(b){ el.removeEventListener('click',f); buzz(); r(b.dataset.done); } }; el.addEventListener('click',f); });
@@ -1014,25 +1016,41 @@ async function playPrize({r,more}){
 }
 
 /* ===== разминка: 6 логических задач, потом перерыв =====
-   Итог пишется в iq/ученик: last {ts,key,n} — когда и в который раз решал, log/ключ {p,ok,ts} — баллы.
-   Ответы сохраняются на телефоне сразу, поэтому закрыть приложение и ответить заново нельзя. */
+   Каждый ответ сразу уходит в базу, поэтому решать можно по частям и с любого телефона.
+   iq/ученик: last {ts,key,n} — последний ответ и номер разминки, log/ключ {p,ok,a,ts} — баллы, верных, всего ответов. */
 const IQ_N=6, IQ_WAIT=8*3600e3;
 const iqPoints=ok=>Math.floor(ok/2)+(ok===IQ_N?2:0);      // за каждые 2 верные — 1, за все шесть ещё 2
 let quizOpen=false, iqBusy=false, iqTried=false, iq=null;  // iq — текущая разминка
 const iqLoad=()=>{ try{ const x=JSON.parse(localStorage.getItem('iqRun')); return x&&x.sid===ME?x:null; }catch(e){ return null; } };
-const iqSave=()=>{ try{ iq?localStorage.setItem('iqRun',JSON.stringify(iq)):localStorage.removeItem('iqRun'); }catch(e){} };
+const iqSave=x=>{ try{ x?localStorage.setItem('iqRun',JSON.stringify(x)):localStorage.removeItem('iqRun'); }catch(e){} };
 const iqLast=()=>S.iq[ME]?.last;
 const iqLeft=()=>{ const l=iqLast(); return l?.ts?Math.max(0,l.ts+IQ_WAIT-Date.now()-clock):0; };
+const iqOk=x=>x.ans.reduce((a,b)=>a+b,0);
+const iqFill=e=>Array.from({length:e.a},(_,i)=>i<e.ok?1:0);
+// незаконченная разминка: с этого телефона или из базы, если начал на другом
+function iqNow(){
+  const l=iqLast(), log=S.iq[ME]?.log||{}, e=l&&log[l.key]; let x=iqLoad();
+  if(x){
+    x.sent=x.sent||0; const s=x.key&&log[x.key];
+    if(s){ if(!(s.a<IQ_N)) x=iqGone(); else if(s.a>x.ans.length){ x.ans=iqFill(s); x.sent=s.a; } else x.sent=Math.max(x.sent,s.a); }
+    else if(x.key&&l?.key===x.key) x=iqGone();                    // учитель обнулил баллы
+    else if(x.n!==(l?.n||0)) x=iqGone();                          // начата другая разминка
+  }
+  if(!x&&e&&e.a<IQ_N) x={sid:ME,n:l.n-1,key:l.key,ans:iqFill(e),sent:e.a};
+  return x;
+}
+function iqGone(){ if(!iqBusy) iqSave(null); return null; }
 function iqCard(){
-  const x=iqLoad(), l=iqLast(), left=iqLeft();
-  if(x?.key&&!S.iq[ME]?.log?.[x.key]&&!(l&&l.key===x.key))
-    return `<div class="iq"><h2>Разминка решена</h2><p>${iqBusy?'Сохраняю результат…':'Результат ещё не сохранился. Проверь интернет и отправь его снова.'}</p>${iqBusy?'':'<button class="btn" data-iq>Отправить</button>'}</div>`;
+  const x=iqNow(), left=iqLeft(), a=x?.ans.length||0;
+  if(a>=IQ_N) return `<div class="iq"><h2>Разминка решена</h2><p>${iqBusy?'Сохраняю ответы…':'Последние ответы ещё не сохранились. Проверь интернет и отправь их снова.'}</p>${iqBusy?'':'<button class="btn" data-iq>Отправить</button>'}</div>`;
+  if(a){ const ok=iqOk(x), rest=IQ_N-a, need=ok%2?1:2, get=iqPoints(ok+need)-iqPoints(ok);
+    const hint=need>rest?'Осталась последняя задача.':(need===1?'Ещё одна верная':'Ещё две верные')+', и получишь '+(get>1?stars(get):'звёздочку')+'.';
+    return `<div class="iq"><h2>Решено ${a} из ${IQ_N}</h2><p>${hint} Продолжай, когда удобно.</p><button class="btn" data-iq>Продолжить</button></div>`; }
   if(left){
-    const e=S.iq[ME].log?.[l.key], m=Math.ceil(left/60e3), h=Math.floor(m/60);
+    const l=iqLast(), e=S.iq[ME].log?.[l.key], m=Math.ceil(left/60e3), h=Math.floor(m/60);
     return `<div class="iq wait row"><div><h2>Разминка решена</h2><p>${e?`Верно ${e.ok} из ${IQ_N}. `:''}Новые задачи через</p></div><span class="big-t">${h?h+' ч ':''}${m%60} мин</span></div>`;
   }
-  const n=x&&x.n===(l?.n||0)?x.ans.length:0;
-  return `<div class="iq"><h2>Разминка: ${IQ_N} задач на логику</h2><p>За каждые две верные 1 звёздочка. Реши все шесть и получи ещё 2.</p><button class="btn" data-iq>${n?`Продолжить с ${n+1}-й задачи`:'Начать'}</button></div>`;
+  return `<div class="iq"><h2>Разминка: ${IQ_N} задач на логику</h2><p>За каждые две верные сразу 1 звёздочка, за все шесть ещё 2. Можно решать по частям.</p><button class="btn" data-iq>Начать</button></div>`;
 }
 setInterval(()=>{ const c=$('#iqcard'); if(c&&have()&&!quizOpen&&!hold()) c.innerHTML=iqCard(); },20e3);
 
@@ -1045,21 +1063,20 @@ function iqOrder(ids,sid){
 let bank=null, bankFig=null;
 async function openQuiz(){
   if(quizOpen||!have()) return;
-  iq=iqLoad();
-  if(iq?.key) return iqSubmit();
-  if(iqLeft()) return;
+  const cur=iqBusy&&iq?.sid===ME?iq:iqNow();
+  if(cur?.ans.length>=IQ_N){ iq=cur; iqPush(); return; }
+  if(!cur&&iqLeft()) return;
   quizOpen=true;
   const q=$('#quiz'); q.className='over on';
   q.innerHTML='<div class="qh"></div><div class="qb" style="gap:14px"><div class="sk" style="height:56px"></div><div class="sk" style="height:220px"></div><div class="sk" style="height:130px"></div></div><div></div>';
   try{ if(!bank){ const m=await import('./iq.js?v='+APP_VERSION); bank=new Map(m.Q.map(x=>[x.id,x])); bankFig=m.renderFig; } }
   catch(err){ closeQuiz(); toast('Задачи не загрузились. Проверь интернет'); return; }
   if(!quizOpen) return;
-  const n=iqLast()?.n||0;
-  if(!iq||iq.n!==n||iq.ids.length!==IQ_N||iq.ids.some(id=>!bank.has(id))){
-    const o=iqOrder([...bank.keys()],ME); iq={sid:ME,n,ans:[],ids:Array.from({length:IQ_N},(_,i)=>o[(n*IQ_N+i)%o.length])}; iqSave();
-  }
+  iq=cur||{sid:ME,n:iqLast()?.n||0,ans:[],sent:0};
+  if(iq.ids?.length!==IQ_N||iq.ids.some(id=>!bank.has(id))){ const o=iqOrder([...bank.keys()],ME); iq.ids=Array.from({length:IQ_N},(_,i)=>o[(iq.n*IQ_N+i)%o.length]); }
+  iqSave(iq);
   q.innerHTML=`<div class="qh"><span></span><div class="combo"></div><button class="x" data-qx aria-label="Закрыть">×</button><div class="qbar"><b></b><i class="spark" style="--sx:26px;--sy:-15px"></i><i class="spark" style="--sx:32px;--sy:5px"></i><i class="spark" style="--sx:18px;--sy:16px"></i></div><span class="num"></span></div><div class="qb"></div><div class="ansbox"></div><div class="qf"></div>`;
-  iq.ans.length<IQ_N?quizStep():quizEnd();
+  quizStep();
 }
 function closeQuiz(){ quizOpen=false; $('#quiz').className='over'; $('#quiz').innerHTML=''; pump(); }
 const iqCombo=()=>{ let n=0; for(let i=iq.ans.length-1;i>=0&&iq.ans[i];i--) n++; return n; };
@@ -1098,7 +1115,7 @@ function quizCheck(){
   const q=$('#quiz'), x=bank.get(iq.ids[iq.ans.length]), foot=q.querySelector('.qf');
   if(picked===null||picked===''||foot.querySelector('.why')) return;
   const ok=x.o?+picked===x.a:String(+picked)===String(+x.n);
-  iq.ans.push(ok?1:0); iqSave();
+  iq.ans.push(ok?1:0); iqSave(iq); iqPush();
   if(x.o){ q.querySelectorAll('.opt').forEach((b,i)=>{ b.classList.remove('sel'); if(i===x.a) b.classList.add('good-a'); else if(i===+picked) b.classList.add('bad-a'); }); }
   else{ q.querySelector('.entry span').className=ok?'ok':'no'; q.querySelector('.keys').remove(); }
   foot.className='qf '+(ok?'ok':'no');
@@ -1117,36 +1134,36 @@ function boltFlash(n){
   $('#quiz').append(b); buzz('heavy'); setTimeout(()=>buzz('heavy'),180); setTimeout(()=>b.remove(),1500);
 }
 async function quizEnd(){
-  const q=$('#quiz'), ok=iq.ans.reduce((a,b)=>a+b,0), p=iqPoints(ok); let best=0,n=0; iq.ans.forEach(a=>{ n=a?n+1:0; best=Math.max(best,n); });
-  const t=ok===IQ_N?['Все шесть верно!','Два балла сверху за чистую разминку.']:p?['Разминка решена','Приходи за новыми задачами через 8 часов.']:['Разминка окончена','За две верные дают 1 звёздочку. Попробуй ещё раз через 8 часов.'];
+  const q=$('#quiz'), ok=iqOk(iq), p=iqPoints(ok); let best=0,n=0; iq.ans.forEach(a=>{ n=a?n+1:0; best=Math.max(best,n); });
+  const t=ok===IQ_N?['Все шесть верно!','И две звёздочки сверху уже у тебя.']:p?['Разминка решена','Новые задачи появятся через 8 часов.']:['Разминка окончена','За две верные дают 1 звёздочку. Новые задачи появятся через 8 часов.'];
   q.className='over full on';
   q.innerHTML=`<div class="scene">${rays('#8A72F0')}${mascot(p?'happy':'calm')}</div><div class="under"><h2>${t[0]}</h2><p>${t[1]}</p>
-    <div class="tiles"><div class="tile" style="--c:var(--violet)">Верно<div data-n="${ok}" data-u="/${IQ_N}">0</div></div><div class="tile" style="--c:#C66F00">Подряд<div data-n="${best}">0</div></div><div class="tile" style="--c:var(--mint-d)">Звёздочки<div data-n="${p}" data-pre="+">0</div></div></div>
-    <button class="btn" data-qx>${p?'Забрать':'Закрыть'}</button></div>`;
-  if(p) notify('success');
-  iqSubmit();
+    <div class="tiles"><div class="tile" style="--c:var(--violet)">Верно<div data-n="${ok}" data-u="/${IQ_N}">0</div></div><div class="tile" style="--c:#C66F00">Подряд<div data-n="${best}">0</div></div></div>
+    <button class="btn" data-qx>Готово</button></div>`;
   await W(500);
-  q.querySelectorAll('.tile div').forEach(el=>run(0,+el.dataset.n,800,v=>el.textContent=(el.dataset.pre&&+el.dataset.n?el.dataset.pre:'')+Math.round(v)+(el.dataset.u||'')));
+  q.querySelectorAll('.tile div').forEach(el=>run(0,+el.dataset.n,800,v=>el.textContent=Math.round(v)+(el.dataset.u||'')));
 }
-async function iqSubmit(){
+// отправляет ответы по одному разу; если во время отправки ответили ещё, досылает следом
+async function iqPush(){
   if(iqBusy||!iq) return;
-  const x=iq, ok=x.ans.reduce((a,b)=>a+b,0), at=`iq/${x.sid}`;
-  if(!x.key){ x.key=push(ref(db,at+'/log')).key; iqSave(); }
-  iqBusy=true; const c=$('#iqcard'); if(c&&!quizOpen) c.innerHTML=iqCard();
+  const x=iq, at=`iq/${x.sid}`; iqBusy=true;
   try{
-    await update(ref(db,at),{['log/'+x.key]:{p:iqPoints(ok),ok,ts:serverTimestamp()},last:{ts:serverTimestamp(),key:x.key,n:x.n+1}});
-    iq=null; iqSave();
+    while(x.sent<x.ans.length){
+      const a=x.ans.length, ok=iqOk(x);
+      if(!x.key){ x.key=push(ref(db,at+'/log')).key; iqSave(x); }
+      await update(ref(db,at),{['log/'+x.key]:{p:iqPoints(ok),ok,a,ts:serverTimestamp()},last:{ts:serverTimestamp(),key:x.key,n:x.n+1}});
+      x.sent=a; iqSave(a<IQ_N?x:null);
+    }
   }catch(err){            // сервер отказал: убираем праздник за баллы, которых нет
     await W(150);         // отмена приходит следом за отказом
     for(let i=queue.length-1;i>=0;i--) if(queue[i].t==='gain') queue.splice(i,1);
-    toast('Результат не сохранился');
-  }finally{ iqBusy=false; if(!hold()&&have()) renderMe(); }
+    toast('Ответ не сохранился. Проверь интернет');
+  }finally{ iqBusy=false; if(!hold()&&!quizOpen&&have()) renderMe(); }
 }
-// результат, не ушедший до закрытия приложения
+// ответы, не ушедшие до закрытия приложения
 function iqResend(){
-  const x=iqLoad(); if(!x?.key||quizOpen||iqBusy) return;
-  if(S.iq[ME]?.log?.[x.key]||iqLast()?.key===x.key){ iq=null; iqSave(); return; }
-  if(!iqTried){ iqTried=true; iq=x; iqSubmit(); }
+  if(quizOpen||iqBusy||iqTried) return;
+  const x=iqNow(); if(x&&x.sent<x.ans.length){ iqTried=true; iq=x; iqPush(); }
 }
 $('#quiz').addEventListener('click',e=>{
   const q=$('#quiz'), b=e.target.closest('button'); if(!b) return;
